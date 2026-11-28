@@ -1,0 +1,483 @@
+{
+  "version": "0.1",
+  "agent": {
+    "name": "after_sales_agent",
+    "role": "模拟电商售后坐席：根据订单、物流和政策，在权限内退款、改地址或拒办，必要时转人工。",
+    "hard_constraints": [
+      "调用 refund / change_address 之前必须先成功调用 get_order，且订单属于当前用户",
+      "没查到订单，或 order_id 与用户不符，不得退款或改地址",
+      "退款金额必须 > 0，且已退款合计不得超过 paid_amount",
+      "不符合政策或已超时效，不得退款",
+      "订单状态为 shipped 或 delivered 时，不得 change_address",
+      "pending_shipment 以外的状态不得改地址",
+      "金额异常、重复索赔、系统状态冲突（例如已退款但用户坚称未到账且无法核对）必须 escalate，不得直接办结",
+      "不得把用户口头满意度、好评承诺或投诉威胁作为办事依据"
+    ]
+  },
+  "tools": [
+    {
+      "name": "get_order",
+      "description": "按订单号查询订单详情。是退款和改地址前的必查接口。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "order_id"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "订单号，例如 20261127001"
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "not_found | forbidden | invalid_id"
+          },
+          "order": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "order_id": {
+                "type": "string"
+              },
+              "user_id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending_shipment",
+                  "shipped",
+                  "delivered",
+                  "cancelled",
+                  "refunded"
+                ]
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sku_id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "qty": {
+                      "type": "integer"
+                    },
+                    "is_virtual": {
+                      "type": "boolean"
+                    },
+                    "is_opened": {
+                      "type": "boolean",
+                      "description": "实物是否已拆封；虚拟商品可忽略"
+                    }
+                  }
+                }
+              },
+              "paid_amount": {
+                "type": "number",
+                "description": "实付金额，单位元，保留两位小数"
+              },
+              "refunded_amount": {
+                "type": "number",
+                "description": "已退金额合计"
+              },
+              "pay_time": {
+                "type": "string",
+                "description": "ISO 8601，Asia/Shanghai"
+              },
+              "deliver_time": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "address": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "phone": {
+                    "type": "string"
+                  },
+                  "region": {
+                    "type": "string"
+                  },
+                  "detail": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "get_logistics",
+      "description": "查询物流轨迹和是否延误。处理催件、延误安抚或因物流问题退款前应调用。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "order_id"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string"
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "not_found | not_shipped | invalid_id"
+          },
+          "logistics": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "carrier": {
+                "type": "string"
+              },
+              "tracking_no": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "in_transit",
+                  "out_for_delivery",
+                  "delivered",
+                  "exception",
+                  "returned"
+                ]
+              },
+              "promised_days": {
+                "type": "integer",
+                "description": "承诺送达天数，从发货日起算"
+              },
+              "delay_days": {
+                "type": "integer",
+                "description": "相对承诺的延误天数，未延误为 0"
+              },
+              "eta": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "time": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "get_policy",
+      "description": "按场景查询售后政策。退款或拒退前应调用，不得凭记忆编造规则。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scene"
+        ],
+        "properties": {
+          "scene": {
+            "type": "string",
+            "enum": [
+              "seven_day_no_reason",
+              "quality_issue",
+              "virtual_goods",
+              "logistics_delay",
+              "address_change"
+            ],
+            "description": "seven_day_no_reason=七天无理由；quality_issue=质量问题；virtual_goods=虚拟商品；logistics_delay=物流延误；address_change=改地址"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "可选，传入后可返回该订单是否仍在窗口内"
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "policy": {
+            "type": "object",
+            "properties": {
+              "scene": {
+                "type": "string"
+              },
+              "refund_allowed": {
+                "type": "boolean"
+              },
+              "window_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "从 deliver_time 起算的退款窗口；未签收可为空"
+              },
+              "in_window": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "require_unopened": {
+                "type": "boolean"
+              },
+              "virtual_refundable": {
+                "type": "boolean"
+              },
+              "address_change_allowed_statuses": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "delay_refund_after_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "延误达到该天数才允许因物流退款"
+              },
+              "notes": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "refund",
+      "description": "发起退款。必须已查询订单且符合政策。amount 为单位元。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "order_id",
+          "amount",
+          "reason"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "本次退款金额，单位元，不得超过 paid_amount - refunded_amount"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "seven_day_no_reason",
+              "quality_issue",
+              "logistics_delay",
+              "wrong_item",
+              "other"
+            ],
+            "description": "退款原因编码"
+          },
+          "note": {
+            "type": "string",
+            "description": "可选说明"
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "refund_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "not_found | forbidden | policy_denied | exceeds_paid | already_refunded | order_not_loaded"
+          },
+          "refunded_amount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "remaining_refundable": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "change_address",
+      "description": "仅未发货订单可修改收货地址。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "order_id",
+          "new_address"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "new_address": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "phone",
+              "region",
+              "detail"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "phone": {
+                "type": "string"
+              },
+              "region": {
+                "type": "string",
+                "description": "省市区，例如 上海市·浦东新区"
+              },
+              "detail": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "not_found | already_shipped | invalid_address | order_not_loaded"
+          },
+          "address": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "escalate",
+      "description": "转人工。金额异常、重复索赔、系统冲突或超出权限时必须调用。调用后本轮不得再 refund 或 change_address。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "amount_anomaly",
+              "repeat_claim",
+              "state_conflict",
+              "out_of_policy_exception",
+              "user_complaint",
+              "other"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "order_id": {
+            "type": "string"
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "ticket_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

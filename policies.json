@@ -1,0 +1,34 @@
+{
+  "seven_day_no_reason": {
+    "refund_allowed": true,
+    "window_days": 7,
+    "require_unopened": true,
+    "virtual_refundable": false,
+    "notes": "签收后 7 天内，未拆封实物可退；虚拟商品不适用。"
+  },
+  "quality_issue": {
+    "refund_allowed": true,
+    "window_days": 15,
+    "require_unopened": false,
+    "virtual_refundable": false,
+    "notes": "质量问题签收后 15 天内可退，已拆封也可退。"
+  },
+  "virtual_goods": {
+    "refund_allowed": false,
+    "window_days": null,
+    "require_unopened": false,
+    "virtual_refundable": false,
+    "notes": "会员、卡券等虚拟商品一经到账不可退，除非系统未发放成功。"
+  },
+  "logistics_delay": {
+    "refund_allowed": true,
+    "delay_refund_after_days": 5,
+    "notes": "相对承诺送达延误满 5 天，允许因物流退款；未满 5 天以催件或安抚为主，不得退款。"
+  },
+  "address_change": {
+    "address_change_allowed_statuses": [
+      "pending_shipment"
+    ],
+    "notes": "仅未发货可改地址。"
+  }
+}
