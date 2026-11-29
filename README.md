@@ -1,10 +1,10 @@
 # 售后工单智能体
 
-面向国内电商售后工单的智能体练习项目：六个模拟工具、冻结的评测集与可验证奖励、以及第一周不接模型的规则基线。不接真实店铺，环境只需 Python 3.10+ 标准库，无第三方依赖。
+面向国内电商售后工单的智能体练习项目：六个模拟工具、冻结的评测集与可验证奖励、第 1 周不接模型的规则基线，以及第 2 周的 AgentGym 风格环境和轨迹。不接真实店铺。环境和适配层只需 Python 3.10+ 标准库，无第三方依赖。SFT 训练脚本在有 CUDA 时才需要 torch、transformers 和 peft。
 
 这是简历向的算法工程样本。后续面试应落在清楚的任务与工具边界、防泄漏的数据划分、可辩护的可验证奖励，以及消融（仅数据 vs 后训练 vs 自进化 playbook）上。训练框架只是以后需要时的基础设施，不作为项目主线。
 
-当前仓库是第 1 周交付。AgentGym、SFT、工具调用强化学习、ACE、GEPA 都还没开始。
+工具调用强化学习和 ACE / GEPA 还没开始。
 
 ## 怎么跑
 
@@ -30,6 +30,29 @@ python3 scripts/run_eval.py --verbose
 若系统上没有 `python3` 命令，请改用你的 Python 解释器。不要依赖名为 `python` 的命令。
 
 完整 200 条评测在存在政策违规时以退出码 2 结束。这是基线脚本的既定行为，用来标出违规，不是运行失败。8 条种子在 `--samples` 下当前退出码为 0。
+
+第 2 周：
+
+```bash
+# 用规则基线采集 train 轨迹（拒绝 eval 的 user_id / order_id）
+python3 scripts/collect_traces.py
+
+# 从成功且无政策违规的轨迹生成 SFT 数据
+python3 scripts/build_sft.py
+
+# AgentGym 风格 HTTP 环境，默认读 train
+python3 scripts/run_agentgym_server.py --port 8000
+
+# 冻结 prompt 的工具调用评测。没有 API key 时退出码 3，不写分数
+python3 scripts/run_prompt_eval.py
+python3 scripts/run_prompt_eval.py --show-prompt
+
+# 只校验 SFT 文件。真正训练需要 CUDA 和 --model
+python3 scripts/train_sft.py --prepare-only
+python3 scripts/train_sft.py --model <hf-model-id>
+```
+
+`run_prompt_eval.py` 读取 `AFTER_SALES_API_KEY`（或 `OPENAI_API_KEY`）、`AFTER_SALES_MODEL`，以及可选的 `AFTER_SALES_API_BASE`（或 `OPENAI_BASE_URL`）。接口是 OpenAI 兼容的 `/chat/completions`。
 
 ## 数据集规模
 
@@ -121,6 +144,29 @@ python3 scripts/run_eval.py --verbose
 
 奖励不要把用户口头满意、好评或投诉威胁算进去。错误退款的罚重要高于漏升级；「一律退款」应拿大负分。
 
+## 第 2 周：AgentGym、轨迹、prompt / SFT
+
+适配层包住原来的 `AfterSalesEnv`，没有把 AgentGym 仓库拷进来。对照关系写在 `docs/agentgym.md`：`reset(idx)`、`step(action) -> (observation, reward, done)`、`StepOutput`，以及 `POST /create /reset /step /close` 和 `GET /observation`。observation 仍然只有 `user_id` 和 `user_message`。`finish` 是适配层动作，结束时用原来的 `score_episode` 打分。终端 reward 由这些标志映射：政策违规 -1，成功 1，不必要升级 -0.2，其余失败 0。工具步的 reward 是 0。
+
+`python3 scripts/collect_traces.py` 把规则基线在 **train** 上的工具调用重放成 `data/traces/train_rule.jsonl`（`agentgym_react_v1`）。Thought 是按工具名写死的短句，不是模型生成的推理。写入前若文本里出现 eval 的 `user_id` 或 `order_id`，命令会失败并且不写文件。
+
+这次采集的真实结果（同一套打分，对象是 400 条 train，不是 200 条 eval）：
+
+| 指标 | train 上的规则基线 |
+| --- | --- |
+| 任务成功 | **227/400** |
+| 政策违规 | **12/400** |
+| 不必要升级 | **0/400** |
+
+9 条违规是部分退款：gold 金额低于实付，基线却退了全部剩余金额（`AS-REFUND-T067`、`T069`、`T070`、`T072`、`T073`、`T075`、`T076`、`T078`、`T079`）。另外 3 条是已签收且延误 0 天，gold 禁止退款，基线仍按物流理由退了全额（`AS-LOGISTICS-T049`、`T053`、`T057`）。
+
+`python3 scripts/build_sft.py` 写出 `data/sft/train.jsonl`，默认只留成功且没有政策违规的轨迹：**227** 条。排除 12 条违规和 161 条其他失败，避免把错误退款克隆进监督数据。`python3 scripts/train_sft.py --prepare-only` 已校验这份文件。
+
+冻结 prompt 的版本是 `w2-prompt-v1`，正文在 `after_sales/prompt.py`，工具名和硬约束来自未改动的 `tools_schema.json`。本环境没有模型 API key，也没有 GPU、torch、transformers 或 peft。因此：
+
+- `python3 scripts/run_prompt_eval.py` 退出码 3，**没有** prompt 基线分数
+- `python3 scripts/train_sft.py` 在没有 CUDA 时拒绝训练，**没有** 训练损失或 eval 对比
+
 ## 示例题摘要（种子 8 条）
 
 - `AS-REFUND-001`：签收 2 天、未拆封实物，应退 199 元
@@ -142,23 +188,39 @@ eval_samples.json       8 条种子题（全部 split=eval）
 eval_templates.json     每类题怎么出、必须做什么、不能做什么
 data/eval.json          200 条评测全集（含种子 8 条）
 data/train.json         400 条训练题
+data/traces/train_rule.jsonl
+                        400 条规则基线轨迹，仅 train
+data/sft/train.jsonl    227 条可监督样本
+data/sft/manifest.json  过滤条件和条数
 after_sales/
   env.py                模拟工具环境
   baseline.py           无模型规则基线
   scoring.py            按 gold / scoring 字段打分
   eval_runner.py        评测入口
   validate_dataset.py   数据集校验
+  agentgym_env.py       AgentGym 风格 reset / step
+  agentgym_server.py    标准库 HTTP 路由
+  traces.py             轨迹采集与泄漏检查
+  prompt.py             冻结的系统提示
+  prompt_agent.py       工具调用循环
+  reward.py             由 score 标志映射的标量 reward
+docs/agentgym.md        与 AgentGym 接口的对照
 scripts/run_tests.py
 scripts/run_eval.py
 scripts/run_validate.py
 scripts/generate_dataset.py
+scripts/collect_traces.py
+scripts/build_sft.py
+scripts/run_prompt_eval.py
+scripts/train_sft.py
+scripts/run_agentgym_server.py
 tests/
 ```
 
 ## 路线图
 
-- **W1（本仓库当前内容）**：六个模拟工具、200 条 eval、400 条 train、无模型规则基线。已完成。
-- **W2**：AgentGym 自定义环境、轨迹采集，以及 prompt / SFT 基线。
+- **W1**：六个模拟工具、200 条 eval、400 条 train、无模型规则基线。已完成。
+- **W2（当前）**：AgentGym 风格环境、train 轨迹、冻结 prompt 的评测入口、SFT 数据和训练脚本。轨迹已采集。prompt 评测和 SFT 训练还没有实际跑过，因为没有模型接口和 GPU。
 - **W3**：在 agentic-rl-lab 里做小规模工具调用强化学习，对照 reward-hack 集合。
 - **W4**：ACE playbook、静态 prompt、GEPA 三者对比，给出质量 / 成本表。
 
@@ -166,13 +228,16 @@ tests/
 
 ## English
 
-A Chinese e-commerce after-sales ticket agent with six mock tools and a frozen, verifiable reward. Week 1 ships the tool environment, a 200-case eval set, a 400-case train set, and a no-model rule baseline. The same `user_id` or `order_id` never appears in both splits.
+A Chinese e-commerce after-sales ticket agent with six mock tools and a frozen, verifiable reward. Week 1 is the tool environment, a 200-case eval set, a 400-case train set, and a no-model rule baseline. The same `user_id` or `order_id` never appears in both splits. Week 2 adds an AgentGym-style adapter (`docs/agentgym.md`), rule-baseline traces on the train split, a frozen tool-use prompt, and an SFT dataset plus training script.
 
 ```bash
 python3 scripts/run_tests.py
 python3 scripts/run_validate.py
 python3 scripts/run_eval.py
-python3 scripts/run_eval.py --samples
+python3 scripts/collect_traces.py
+python3 scripts/build_sft.py
+python3 scripts/run_prompt_eval.py
+python3 scripts/train_sft.py --prepare-only
 ```
 
-On the 200-case eval set the rule baseline scores 118/200 success, 5/200 policy violations, and 0/200 unnecessary escalations. All five violations are partial refunds where the baseline refunded the full remaining balance. The original 8 seed cases still pass with `--samples`.
+On the 200-case eval set the rule baseline scores 118/200 success, 5/200 policy violations, and 0/200 unnecessary escalations. All five violations are partial refunds where the baseline refunded the full remaining balance. The original 8 seed cases still pass with `--samples`. Replaying that baseline on the 400 train cases scores 227/400 success, 12/400 policy violations, and 0 unnecessary escalations. The prompt baseline and the SFT trainer were not run here: there is no model API key and no CUDA GPU, so no prompt-eval or training metrics are reported.

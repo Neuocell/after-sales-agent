@@ -1,0 +1,12 @@
+{
+  "excluded_other_failures": 161,
+  "excluded_policy_violations": 12,
+  "filter": "success == true and policy_violation == false",
+  "note": "Assistant turns are the supervised targets. System and user turns are context. Traces clone the rule baseline; they are not model-generated.",
+  "output": "data/sft/train.jsonl",
+  "prompt_version": "w2-prompt-v1",
+  "sft_examples": 227,
+  "source_format": "agentgym_react_v1",
+  "traces": 400,
+  "traces_path": "data/traces/train_rule.jsonl"
+}
