@@ -81,7 +81,12 @@ def _render_tool(tool: dict) -> str:
     return f"- {name}: {description} 参数：{field_text}"
 
 
-def _redact(text: str) -> str:
+def redact_identifiers(text: str) -> str:
+    """Replace example order and user ids so prompts can sit in train data."""
     text = _ORDER_ID_RE.sub("<order_id>", text)
     text = _USER_ID_RE.sub("<user_id>", text)
     return text
+
+
+def _redact(text: str) -> str:
+    return redact_identifiers(text)
