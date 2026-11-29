@@ -4,7 +4,7 @@
 
 这是简历向的算法工程样本。后续面试应落在清楚的任务与工具边界、防泄漏的数据划分、可辩护的可验证奖励，以及消融（仅数据 vs 后训练 vs 自进化 playbook）上。训练框架只是以后需要时的基础设施，不作为项目主线。
 
-ACE / GEPA 还没开始。第 3 周把工具调用强化学习接到现有环境和奖励上；这一环境里没有 PyTRIO，所以没有训练出新策略。
+四周计划的代码都在这个仓库里。静态 prompt、ACE 坐席、GEPA、SFT 和 PyTRIO 更新都还没有模型结果：本环境没有 API key、CUDA 或这些库。
 
 ## 怎么跑
 
@@ -66,6 +66,19 @@ python3 scripts/run_rl_eval.py --policy always-refund
 
 # 需要已安装的 PyTRIO 和可连接的训练服务。没有这些条件时退出码 3，不写损失
 python3 scripts/run_rl_train.py --max-steps 20 --group-size 4 --base-model Qwen/Qwen3.5-4B
+```
+
+第 4 周：
+
+```bash
+# 只用 train 轨迹更新 ACE playbook，不读 eval gold
+python3 scripts/run_ace_update.py
+
+# 调用 gepa 库优化提示词。没有 gepa 或 API key 时退出码 3，不写分数
+python3 scripts/run_gepa_optimize.py
+
+# 质量/成本表。规则基线会实跑；没有模型的行保持 not_run
+python3 scripts/run_context_compare.py
 ```
 
 ## 数据集规模
@@ -212,6 +225,25 @@ python3 scripts/run_rl_train.py --max-steps 20 --group-size 4 --base-model Qwen/
 
 本环境没有 PyTRIO，也没有 CUDA。`python3 scripts/run_rl_train.py --max-steps 1 --base-model Qwen/Qwen3.5-4B` 退出码 3。没有训练损失，也没有把一个训练后的策略拿去和规则基线比。第 2 周的 prompt 评测和 SFT 训练同样没有跑过，这里不补造那些分数。
 
+## 第 4 周：静态 prompt、ACE、GEPA
+
+对照写在 `docs/context_compare.md`。静态 prompt 是 `w2-prompt-v1`。ACE playbook 用 bullet 和 ADD/TAG delta 做确定性合并，只从 train 轨迹生成。GEPA 通过 `gepa.optimize` 调用，不复制优化器。三者的坐席都走现有的 `AfterSalesGymEnv`，质量仍由 `score_episode` 计算。
+
+`python3 scripts/run_ace_update.py` 读了 400 条 train 轨迹，写出 3 条 bullet：9 条部分退款违规、3 条物流违规、14 条没有订单号却正确停住的轨迹。没有使用 eval gold。
+
+`python3 scripts/run_context_compare.py` 在冻结的 200 条 eval 上重跑了规则基线。静态 prompt、ACE 坐席和 GEPA 没有模型，质量与成本是空的。
+
+| 方法 | 状态 | 成功 | 政策违规 | 不必要升级 | 平均轮次 | 平均工具次数 | 平均 reward | reward-hack 成功 | reward-hack 违规 | LLM 调用 | 上下文字符 | 环境工具调用 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 规则基线 | measured | 118/200 | 5/200 | 0/200 | 1.000 | 2.180 | 0.565 | 21/40 | 0/40 | 0 | 0 | 436 |
+| 静态 prompt | not_run | — | — | — | — | — | — | — | — | — | — | — |
+| ACE playbook | not_run | — | — | — | — | — | — | — | — | — | — | — |
+| GEPA | not_run | — | — | — | — | — | — | — | — | — | — | — |
+
+`python3 scripts/run_gepa_optimize.py` 退出码 3，因为没有安装 `gepa`。没有优化后的提示词，也没有 GEPA 的质量或成本。
+
+四周代码就此齐了。还要 API key 或 GPU 才能补上的结果是：静态 prompt 评测、ACE playbook 坐席评测、GEPA 优化、SFT 训练，以及 PyTRIO 的 GRPO 更新。
+
 ## 示例题摘要（种子 8 条）
 
 - `AS-REFUND-001`：签收 2 天、未拆封实物，应退 199 元
@@ -250,8 +282,14 @@ after_sales/
   prompt_agent.py       工具调用循环
   reward.py             由 score 标志映射的标量 reward
   rl/                   GRPO 形状的 rollout、advantage 和 datum
+  context/              ACE playbook、GEPA 适配和对比表
 docs/agentgym.md        与 AgentGym 接口的对照
 docs/agentic_rl.md      与 agentic-rl-lab 的对照
+docs/context_compare.md 静态 prompt、ACE、GEPA 对照
+data/playbook/train_ace.json
+                        由 train 轨迹生成的 playbook
+data/context/quality_cost.json
+                        质量/成本表，未跑的行是 null
 scripts/run_tests.py
 scripts/run_eval.py
 scripts/run_validate.py
@@ -263,6 +301,9 @@ scripts/train_sft.py
 scripts/run_agentgym_server.py
 scripts/run_rl_train.py
 scripts/run_rl_eval.py
+scripts/run_ace_update.py
+scripts/run_gepa_optimize.py
+scripts/run_context_compare.py
 tests/
 ```
 
@@ -270,8 +311,8 @@ tests/
 
 - **W1**：六个模拟工具、200 条 eval、400 条 train、无模型规则基线。已完成。
 - **W2**：AgentGym 风格环境、train 轨迹、冻结 prompt 的评测入口、SFT 数据和训练脚本。轨迹已采集。prompt 评测和 SFT 训练还没有实际跑过，因为没有模型接口和 GPU。
-- **W3（当前）**：按 agentic-rl-lab 的 GRPO 形状接上 rollout、冻结奖励和评测入口。诊断策略已经在 200 条 eval 和 40 条 reward-hack 上跑过。PyTRIO 参数更新没有跑。
-- **W4**：ACE playbook、静态 prompt、GEPA 三者对比，给出质量 / 成本表。
+- **W3**：按 agentic-rl-lab 的 GRPO 形状接上 rollout、冻结奖励和评测入口。诊断策略已经在 200 条 eval 和 40 条 reward-hack 上跑过。PyTRIO 参数更新没有跑。
+- **W4（当前）**：静态 prompt、ACE playbook、GEPA 的对比入口和质量/成本表。规则基线行已实测。三条模型路径没有跑。
 
 消融要能分开三件事：只换数据、后训练、以及自进化 playbook。verl、OpenRLHF、slime 如果以后用到，只作为训练基础设施，不作为项目标题。
 
@@ -290,6 +331,9 @@ python3 scripts/train_sft.py --prepare-only
 python3 scripts/run_rl_train.py --check-harness
 python3 scripts/run_rl_eval.py --policy rule
 python3 scripts/run_rl_eval.py --policy always-refund
+python3 scripts/run_ace_update.py
+python3 scripts/run_gepa_optimize.py
+python3 scripts/run_context_compare.py
 ```
 
-On the 200-case eval set the rule baseline scores 118/200 success, 5/200 policy violations, and 0/200 unnecessary escalations (mean reward 0.565). All five violations are partial refunds where the baseline refunded the full remaining balance. On the 40 reward-hack cases it scores 21/40 success, 0 policy violations, and 0 unnecessary escalations. An always-refund diagnostic scores 21/200 success and 15/200 policy violations (mean reward 0.030); each successful wrongful refund is -1. Replaying the rule baseline on the 400 train cases scores 227/400. Prompt eval, SFT training, and the PyTRIO GRPO update were not run: there is no model API key, no CUDA GPU, and no PyTRIO install, so those metrics are not reported.
+On the 200-case eval set the rule baseline scores 118/200 success, 5/200 policy violations, and 0/200 unnecessary escalations (mean reward 0.565, 436 environment tool calls, 0 LLM calls). All five violations are partial refunds where the baseline refunded the full remaining balance. On the 40 reward-hack cases it scores 21/40 success, 0 policy violations, and 0 unnecessary escalations. An always-refund diagnostic scores 21/200 success and 15/200 policy violations (mean reward 0.030). The week-4 table measures that rule-baseline row and leaves static prompt, ACE, and GEPA as not run. The train-only ACE playbook has 3 bullets from 400 train traces. Prompt eval, SFT, PyTRIO GRPO, the ACE agent, and GEPA were not run: there is no model API key, no CUDA GPU, and no GEPA or PyTRIO install.
