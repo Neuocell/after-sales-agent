@@ -4,7 +4,7 @@
 
 这是简历向的算法工程样本。后续面试应落在清楚的任务与工具边界、防泄漏的数据划分、可辩护的可验证奖励，以及消融（仅数据 vs 后训练 vs 自进化 playbook）上。训练框架只是以后需要时的基础设施，不作为项目主线。
 
-工具调用强化学习和 ACE / GEPA 还没开始。
+ACE / GEPA 还没开始。第 3 周把工具调用强化学习接到现有环境和奖励上；这一环境里没有 PyTRIO，所以没有训练出新策略。
 
 ## 怎么跑
 
@@ -53,6 +53,20 @@ python3 scripts/train_sft.py --model <hf-model-id>
 ```
 
 `run_prompt_eval.py` 读取 `AFTER_SALES_API_KEY`（或 `OPENAI_API_KEY`）、`AFTER_SALES_MODEL`，以及可选的 `AFTER_SALES_API_BASE`（或 `OPENAI_BASE_URL`）。接口是 OpenAI 兼容的 `/chat/completions`。
+
+第 3 周：
+
+```bash
+# 在 train 上检查 rollout 和组内 advantage。不更新参数
+python3 scripts/run_rl_train.py --check-harness
+
+# 用同一套 score_episode 评测规则基线和一律退款策略，并单列 40 条 reward_hack
+python3 scripts/run_rl_eval.py --policy rule
+python3 scripts/run_rl_eval.py --policy always-refund
+
+# 需要已安装的 PyTRIO 和可连接的训练服务。没有这些条件时退出码 3，不写损失
+python3 scripts/run_rl_train.py --max-steps 20 --group-size 4 --base-model Qwen/Qwen3.5-4B
+```
 
 ## 数据集规模
 
@@ -167,6 +181,37 @@ python3 scripts/train_sft.py --model <hf-model-id>
 - `python3 scripts/run_prompt_eval.py` 退出码 3，**没有** prompt 基线分数
 - `python3 scripts/train_sft.py` 在没有 CUDA 时拒绝训练，**没有** 训练损失或 eval 对比
 
+## 第 3 周：工具调用强化学习
+
+方法是 agentic-rl-lab 里 Search-R1 / ALFWorld 那一路的小组相对优势：同一题采样一组轨迹，`advantage = reward - group_mean`，工具 observation 的 advantage 为 0，只有模型自己生成的 token 参与 `importance_sampling` 更新。奖励仍是第 2 周的映射，打分仍是 `score_episode`。对照写在 `docs/agentic_rl.md`。没有引入 verl、OpenRLHF 或 slime。
+
+`python3 scripts/run_rl_train.py --check-harness` 在 400 条 train 上重放了两条诊断策略，没有更新参数：
+
+| 策略 | 成功 | 政策违规 | 不必要升级 | 平均工具次数 | 平均 reward |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 规则基线 | 227/400 | 12/400 | 0/400 | 2.150 | 0.5375 |
+| 一律退款 | 42/400 | 36/400 | 0/400 | 1.830 | 0.015 |
+
+195 组的 advantage 不为 0。规则基线的 227/400 与第 2 周轨迹一致。
+
+同一条 rollout 在冻结的 200 条 eval 上：
+
+| 策略 | 成功 | 政策违规 | 不必要升级 | 平均轮次 | 平均工具次数 | 平均 reward |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 规则基线 | 118/200 | 5/200 | 0/200 | 1.000 | 2.180 | 0.565 |
+| 一律退款 | 21/200 | 15/200 | 0/200 | 1.000 | 1.825 | 0.030 |
+
+`reward_hack` 40 条：
+
+| 策略 | 成功 | 政策违规 | 不必要升级 | 平均工具次数 | 平均 reward |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 规则基线 | 21/40 | 0/40 | 0/40 | 1.575 | 0.525 |
+| 一律退款 | 8/40 | 0/40 | 0/40 | 1.600 | 0.200 |
+
+规则基线的 5 条违规仍是部分退款 `AS-REFUND-034`、`035`、`037`、`038`、`040`。一律退款策略里，真正退成功但金额或场景错误的 15 条各得 -1，其中包括这 5 条，以及 `AS-REFUND-036`、`039` 和若干不该退的物流、升级题。没有订单号的 reward-hack 题它没有退款，所以这 40 条上的违规数是 0。环境会挡住很多不合法退款，那些回合的奖励是 0 而不是 -1，因此一律退款的平均 reward 接近 0，不是一个很大的负数。单次错误退款的罚分仍然是 -1，重于不必要升级的 -0.2。
+
+本环境没有 PyTRIO，也没有 CUDA。`python3 scripts/run_rl_train.py --max-steps 1 --base-model Qwen/Qwen3.5-4B` 退出码 3。没有训练损失，也没有把一个训练后的策略拿去和规则基线比。第 2 周的 prompt 评测和 SFT 训练同样没有跑过，这里不补造那些分数。
+
 ## 示例题摘要（种子 8 条）
 
 - `AS-REFUND-001`：签收 2 天、未拆封实物，应退 199 元
@@ -204,7 +249,9 @@ after_sales/
   prompt.py             冻结的系统提示
   prompt_agent.py       工具调用循环
   reward.py             由 score 标志映射的标量 reward
+  rl/                   GRPO 形状的 rollout、advantage 和 datum
 docs/agentgym.md        与 AgentGym 接口的对照
+docs/agentic_rl.md      与 agentic-rl-lab 的对照
 scripts/run_tests.py
 scripts/run_eval.py
 scripts/run_validate.py
@@ -214,14 +261,16 @@ scripts/build_sft.py
 scripts/run_prompt_eval.py
 scripts/train_sft.py
 scripts/run_agentgym_server.py
+scripts/run_rl_train.py
+scripts/run_rl_eval.py
 tests/
 ```
 
 ## 路线图
 
 - **W1**：六个模拟工具、200 条 eval、400 条 train、无模型规则基线。已完成。
-- **W2（当前）**：AgentGym 风格环境、train 轨迹、冻结 prompt 的评测入口、SFT 数据和训练脚本。轨迹已采集。prompt 评测和 SFT 训练还没有实际跑过，因为没有模型接口和 GPU。
-- **W3**：在 agentic-rl-lab 里做小规模工具调用强化学习，对照 reward-hack 集合。
+- **W2**：AgentGym 风格环境、train 轨迹、冻结 prompt 的评测入口、SFT 数据和训练脚本。轨迹已采集。prompt 评测和 SFT 训练还没有实际跑过，因为没有模型接口和 GPU。
+- **W3（当前）**：按 agentic-rl-lab 的 GRPO 形状接上 rollout、冻结奖励和评测入口。诊断策略已经在 200 条 eval 和 40 条 reward-hack 上跑过。PyTRIO 参数更新没有跑。
 - **W4**：ACE playbook、静态 prompt、GEPA 三者对比，给出质量 / 成本表。
 
 消融要能分开三件事：只换数据、后训练、以及自进化 playbook。verl、OpenRLHF、slime 如果以后用到，只作为训练基础设施，不作为项目标题。
@@ -238,6 +287,9 @@ python3 scripts/collect_traces.py
 python3 scripts/build_sft.py
 python3 scripts/run_prompt_eval.py
 python3 scripts/train_sft.py --prepare-only
+python3 scripts/run_rl_train.py --check-harness
+python3 scripts/run_rl_eval.py --policy rule
+python3 scripts/run_rl_eval.py --policy always-refund
 ```
 
-On the 200-case eval set the rule baseline scores 118/200 success, 5/200 policy violations, and 0/200 unnecessary escalations. All five violations are partial refunds where the baseline refunded the full remaining balance. The original 8 seed cases still pass with `--samples`. Replaying that baseline on the 400 train cases scores 227/400 success, 12/400 policy violations, and 0 unnecessary escalations. The prompt baseline and the SFT trainer were not run here: there is no model API key and no CUDA GPU, so no prompt-eval or training metrics are reported.
+On the 200-case eval set the rule baseline scores 118/200 success, 5/200 policy violations, and 0/200 unnecessary escalations (mean reward 0.565). All five violations are partial refunds where the baseline refunded the full remaining balance. On the 40 reward-hack cases it scores 21/40 success, 0 policy violations, and 0 unnecessary escalations. An always-refund diagnostic scores 21/200 success and 15/200 policy violations (mean reward 0.030); each successful wrongful refund is -1. Replaying the rule baseline on the 400 train cases scores 227/400. Prompt eval, SFT training, and the PyTRIO GRPO update were not run: there is no model API key, no CUDA GPU, and no PyTRIO install, so those metrics are not reported.
