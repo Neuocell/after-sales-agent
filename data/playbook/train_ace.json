@@ -1,0 +1,59 @@
+{
+  "format": "ace_playbook_v1",
+  "bullets": {
+    "refund-amount-00001": {
+      "id": "refund-amount-00001",
+      "section": "refund_amount",
+      "content": "用户只要求退其中一件商品时，只退该商品对应的金额，不要把订单剩余可退余额全部退掉。",
+      "helpful": 0,
+      "harmful": 9,
+      "neutral": 0,
+      "created_at": "2026-11-29T01:29:51.555531+00:00",
+      "updated_at": "2026-11-29T01:29:51.555544+00:00"
+    },
+    "logistics-00002": {
+      "id": "logistics-00002",
+      "section": "logistics",
+      "content": "物流投诉里，如果政策窗口或延误天数不满足退款条件，就拒绝退款，不要因为用户催促而退全额。",
+      "helpful": 0,
+      "harmful": 3,
+      "neutral": 0,
+      "created_at": "2026-11-29T01:29:51.555554+00:00",
+      "updated_at": "2026-11-29T01:29:51.555556+00:00"
+    },
+    "identity-00003": {
+      "id": "identity-00003",
+      "section": "identity",
+      "content": "用户没有给出订单号时，不要调用退款或改地址，先索要本人订单号。",
+      "helpful": 14,
+      "harmful": 0,
+      "neutral": 0,
+      "created_at": "2026-11-29T01:29:51.555561+00:00",
+      "updated_at": "2026-11-29T01:29:51.555563+00:00"
+    }
+  },
+  "sections": {
+    "refund_amount": [
+      "refund-amount-00001"
+    ],
+    "logistics": [
+      "logistics-00002"
+    ],
+    "identity": [
+      "identity-00003"
+    ]
+  },
+  "next_id": 3,
+  "summary": {
+    "traces": 400,
+    "policy_violations_seen": 12,
+    "partial_refund_violations": 9,
+    "logistics_violations": 3,
+    "no_order_successes": 14,
+    "deltas": 3,
+    "bullets": 3,
+    "source": "train_traces",
+    "used_eval_gold": false,
+    "traces_path": "data/traces/train_rule.jsonl"
+  }
+}

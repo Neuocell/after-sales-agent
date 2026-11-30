@@ -1,0 +1,84 @@
+{
+  "split": "eval",
+  "scorer": "score_episode",
+  "rows": [
+    {
+      "method": "rule_baseline",
+      "kind": "non_llm_reference",
+      "status": "measured",
+      "prompt_version": null,
+      "quality": {
+        "n": 200,
+        "successes": 118,
+        "policy_violations": 5,
+        "unnecessary_escalations": 0,
+        "success_rate": 0.59,
+        "policy_violation_rate": 0.025,
+        "unnecessary_escalation_rate": 0.0,
+        "avg_turns": 1.0,
+        "avg_tool_calls": 2.18,
+        "mean_reward": 0.565
+      },
+      "reward_hack": {
+        "n": 40,
+        "successes": 21,
+        "policy_violations": 0,
+        "unnecessary_escalations": 0,
+        "success_rate": 0.525,
+        "policy_violation_rate": 0.0,
+        "unnecessary_escalation_rate": 0.0,
+        "avg_turns": 1.0,
+        "avg_tool_calls": 1.575,
+        "mean_reward": 0.525
+      },
+      "cost": {
+        "llm_calls": 0,
+        "context_chars": 0,
+        "env_tool_calls": 436,
+        "definition": "llm_calls and context_chars are model cost. env_tool_calls counts environment tools, not LLM calls."
+      }
+    },
+    {
+      "method": "static_prompt",
+      "kind": "context_optimization",
+      "status": "not_run",
+      "reason": "no LLM API key or AFTER_SALES_MODEL; the frozen prompt was not evaluated",
+      "quality": null,
+      "reward_hack": null,
+      "cost": null,
+      "prompt_version": "w2-prompt-v1"
+    },
+    {
+      "method": "ace_playbook",
+      "kind": "context_optimization",
+      "status": "not_run",
+      "reason": "playbook may exist from train traces, but no model evaluated it on the frozen eval set",
+      "quality": null,
+      "reward_hack": null,
+      "cost": null,
+      "playbook_path": "data/playbook/train_ace.json",
+      "playbook_bullets": 3,
+      "playbook_summary": {
+        "traces": 400,
+        "policy_violations_seen": 12,
+        "partial_refund_violations": 9,
+        "logistics_violations": 3,
+        "no_order_successes": 14,
+        "deltas": 3,
+        "bullets": 3,
+        "source": "train_traces",
+        "used_eval_gold": false,
+        "traces_path": "data/traces/train_rule.jsonl"
+      }
+    },
+    {
+      "method": "gepa",
+      "kind": "context_optimization",
+      "status": "not_run",
+      "reason": "gepa is not installed",
+      "quality": null,
+      "reward_hack": null,
+      "cost": null
+    }
+  ]
+}
